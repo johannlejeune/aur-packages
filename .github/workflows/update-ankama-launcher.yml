@@ -27,7 +27,7 @@ jobs:
           CURRENT_VERSION=$(grep -oP "pkgver=[0-9\.]+" PKGBUILD | sed "s/pkgver=//g")
 
           # Download manifest and get latest version
-          MANIFEST_URL="https://launcher.cdn.ankama.com/installers/production/latest-linux.yml"
+          MANIFEST_URL="https://launcher2-prod.cdn.ankama.com/installers/production/linux/latest-linux.yml"
           wget "$MANIFEST_URL" -O latest-linux.yml
           LATEST_VERSION=$(grep -oP "version: [0-9\.]+" latest-linux.yml | sed "s/version: //g")
 
@@ -55,60 +55,49 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y p7zip-full
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "latest"
-
       - name: Update package files
         id: update_package
         run: |
           cd ankama-launcher
 
           NEW_VERSION="${{ needs.check-update.outputs.version }}"
-          PACKAGE_NAME="ankama-launcher"
+          BASE_URL="https://launcher2-prod.cdn.ankama.com/installers/production/linux"
 
           echo "🔄 Updating to version $NEW_VERSION"
 
-          # Get source URL and download AppImage
-          SOURCE_URL=$(grep -oP "source_x86_64=\(\"(.+)\"\)" PKGBUILD | sed -E "s/source_x86_64=\(\".*::(.+)\"\)/\1/g")
-          FILE_NAME="${PACKAGE_NAME}-${NEW_VERSION}-x86_64.AppImage"
-          wget --no-verbose "$SOURCE_URL" -O "$FILE_NAME"
+          update_arch() {
+            local arch=$1 manifest=$2 deb_arch=$3
+            local file="${arch}.deb"
 
-          # Download manifest for checksum
-          MANIFEST_URL="https://launcher.cdn.ankama.com/installers/production/latest-linux.yml"
-          wget "$MANIFEST_URL" -O latest-linux.yml
+            wget "$BASE_URL/$manifest" -O "$manifest"
+            wget --no-verbose "$BASE_URL/Ankama_Launcher_production_${deb_arch}.deb" -O "$file"
 
-          # Verify checksum
-          NEW_SHA512=$(grep -oP "sha512: .+" latest-linux.yml | sed "s/sha512: //g" | head -n 1 | openssl base64 -d -A | xxd -p | tr -d '\n')
-          ACTUAL_SHA512=$(sha512sum "$FILE_NAME" | cut -d" " -f1)
+            # Verify checksum
+            local expected actual version
+            expected=$(grep -A1 -P "url: .+\.deb$" "$manifest" | grep -oP "sha512: \K.+" | openssl base64 -d -A | xxd -p | tr -d '\n')
+            actual=$(sha512sum "$file" | cut -d" " -f1)
+            if [ "$expected" != "$actual" ]; then
+              echo "❌ ERROR: SHA512 checksum mismatch for $arch!"
+              echo "Expected: $expected"
+              echo "Actual:   $actual"
+              exit 1
+            fi
 
-          if [ "$NEW_SHA512" != "$ACTUAL_SHA512" ]; then
-            echo "❌ ERROR: SHA512 checksum mismatch!"
-            echo "Expected: $NEW_SHA512"
-            echo "Actual:   $ACTUAL_SHA512"
-            exit 1
-          fi
+            # Verify version from the .deb
+            version=$(dpkg-deb -f "$file" Version | cut -d- -f1)
+            if [ "$version" != "$NEW_VERSION" ]; then
+              echo "❌ ERROR: $arch .deb is version $version, expected $NEW_VERSION"
+              exit 1
+            fi
 
-          # Extract and verify version from AppImage
-          7z e "$FILE_NAME" "resources/app.asar" > /dev/null 2>&1
-          npx asar extract "app.asar" "app" 2>/dev/null || true
-          EXTRACTED_VERSION=$(cat "app/package.json" | jq ".version" | tr -d '"')
+            sed -i -E "s/sha512sums_${arch}=\('[^']+'\)/sha512sums_${arch}=('${actual}')/g" PKGBUILD
+          }
 
-          # Use AppImage version if different from manifest
-          if [ "$NEW_VERSION" != "$EXTRACTED_VERSION" ]; then
-            echo "⚠️ WARN: Using AppImage version ($EXTRACTED_VERSION) instead of manifest version ($NEW_VERSION)"
-            NEW_VERSION="$EXTRACTED_VERSION"
-          fi
+          update_arch x86_64 latest-linux.yml amd64
+          update_arch aarch64 latest-linux-arm64.yml arm64
 
           # Update PKGBUILD
           sed -i -E "s/pkgver=[0-9\.]+/pkgver=${NEW_VERSION}/g" PKGBUILD
-          sed -i -E "s/sha512sums_x86_64=\('[^']+'\)/sha512sums_x86_64=('${NEW_SHA512}')/g" PKGBUILD
 
           # Reset pkgrel to 1 for new version
           sed -i -E "s/pkgrel=[0-9\.]+/pkgrel=1/g" PKGBUILD
