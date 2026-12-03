@@ -3,8 +3,8 @@
 pkgname=ankama-launcher
 epoch=1
 pkgver=0.16.1
-pkgrel=2
-pkgdesc='A multi-game portal for all Ankama games.'
+pkgrel=3
+pkgdesc='Official launcher for Ankama games (Dofus, Dofus Retro, Wakfu)'
 url='https://www.ankama.com/en/launcher'
 
 arch=('x86_64' 'aarch64')
