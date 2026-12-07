@@ -2,8 +2,8 @@ name: Update Ankama Launcher
 
 on:
   schedule:
-    - cron: "0 9 * * 1-5"
-    - cron: "0 18 * * 1-5"
+    - cron: "17 7-20 * * 1-5"
+      timezone: "Europe/Paris"
   workflow_dispatch: # Allow manual triggering
 
 jobs:
